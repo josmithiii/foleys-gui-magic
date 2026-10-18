@@ -151,8 +151,24 @@ ToolBox::~ToolBox()
     stopTimer (Timers::WindowDrag);
     stopTimer (Timers::AutoSave);
 
-    if (autoSaveFile.existsAsFile() && lastLocation.hasIdenticalContentTo (autoSaveFile))
-        autoSaveFile.deleteFile();
+    // BEGIN JOS (2026-10-18): on exit the autosave keeps exactly the unsaved
+    // edits - brought up to date, so the last 10 s are not lost - or goes.
+    if (autoSaveFile != juce::File())
+    {
+        const auto text = layoutText();
+
+        if (text != cleanText)
+        {
+            if (writeLayout (autoSaveFile, text))
+                juce::Logger::writeToLog ("*** PGM ToolBox: unsaved layout edits kept in "
+                                          + autoSaveFile.getFullPathName());
+        }
+        else
+        {
+            discardAutoSave();
+        }
+    }
+    // END JOS
 }
 
 void ToolBox::mouseDown (const juce::MouseEvent& e)
@@ -193,8 +209,8 @@ void ToolBox::saveDialog()
     dialog->setAcceptFunction ([&, dlg=dialog.get()]
     {
         auto xmlFile = dlg->getFile();
-        saveGUI (xmlFile);
-        setLastLocation (xmlFile);
+        if (saveGUI (xmlFile))   // JOS: saveGUI says *** itself when it fails
+            setLastLocation (xmlFile);
 
         builder.closeOverlayDialog();
     });
@@ -234,29 +250,76 @@ void ToolBox::loadGUI (const juce::File& xmlFile)
 
 bool ToolBox::saveGUI (const juce::File& xmlFile)
 {
+    // BEGIN JOS (2026-10-18): an explicit save.  The autosave of the showing
+    // layout is redundant from here on, and this is the new clean state.
+    const auto text = layoutText();
+
+    if (! writeLayout (xmlFile, text))
+        return false;
+
+    discardAutoSave();
+    cleanText = text;
+    return true;
+    // END JOS
+}
+
+// BEGIN JOS (2026-10-18): the autosave helpers (see the header).
+juce::String ToolBox::layoutText()
+{
+    // JUCE defaults XML newlines to CRLF on every platform; keep saved
+    // layouts LF everywhere except Windows so repo copies stay CRLF-free.
+    juce::XmlElement::TextFormat fmt;
+   #if ! JUCE_WINDOWS
+    fmt.newLineChars = "\n";
+   #endif
+    return builder.getConfigTree().toXmlString (fmt);
+}
+
+bool ToolBox::writeLayout (const juce::File& xmlFile, const juce::String& text)
+{
     juce::TemporaryFile temp (xmlFile);
 
     if (auto stream = temp.getFile().createOutputStream())
     {
-        // JUCE defaults XML newlines to CRLF on every platform; keep saved
-        // layouts LF everywhere except Windows so repo copies stay CRLF-free.
-        juce::XmlElement::TextFormat fmt;
-       #if ! JUCE_WINDOWS
-        fmt.newLineChars = "\n";
-       #endif
         // writeText, NOT writeString: writeString appends the string's
         // terminating NUL byte (it pairs with readString), which left every
         // saved layout XML ending in 0x00 -- invalid XML for strict parsers.
-        auto saved = stream->writeText (builder.getConfigTree().toXmlString (fmt),
-                                        false, false, nullptr);
+        auto saved = stream->writeText (text, false, false, nullptr);
         stream.reset();
 
-        if (saved)
-            return temp.overwriteTargetFileWithTemporary();
+        if (saved && temp.overwriteTargetFileWithTemporary())
+            return true;
     }
 
+    juce::Logger::writeToLog ("*** PGM ToolBox: could not write " + xmlFile.getFullPathName());
     return false;
 }
+
+void ToolBox::markLayoutClean()
+{
+    cleanText = layoutText();
+}
+
+void ToolBox::discardAutoSave()
+{
+    if (autoSaveIsLive)
+        autoSaveFile.deleteFile();
+
+    autoSavedText = {};
+    autoSaveIsLive = false;
+}
+
+void ToolBox::releaseAutoSave (const juce::String& why)
+{
+    if (autoSaveIsLive)
+        juce::Logger::writeToLog ("*** PGM ToolBox: " + autoSaveFile.getFullPathName()
+                                  + " keeps the unsaved edits of the previous layout (" + why
+                                  + "); the next autosave replaces it");
+
+    autoSavedText = {};
+    autoSaveIsLive = false;
+}
+// END JOS
 
 void ToolBox::setSelectedNode (const juce::ValueTree& node)
 {
@@ -287,6 +350,11 @@ void ToolBox::guiTreeWasReplaced()
 {
     treeEditor.updateTree();
     propertiesEditor.setStyle (builder.getStylesheet().getCurrentStyle());
+
+    // JOS 2026-10-18: a replaced tree (Edit <-> Perform, or loadGUI) is a fresh
+    // layout, not an edit; any autosave so far belongs to the tree just retired.
+    releaseAutoSave ("the GUI tree was replaced");
+    markLayoutClean();
 }
 // END JOS
 
@@ -391,7 +459,21 @@ void ToolBox::timerCallback (int timer)
     if (timer == Timers::WindowDrag)
         updateToolboxPosition();
     else if (timer == Timers::AutoSave)
-        saveGUI (autoSaveFile);
+    {
+        // BEGIN JOS (2026-10-18): write only unsaved edits, and only when they
+        // changed since the last write; edits undone back to the clean layout
+        // take the autosave with them.
+        const auto text = layoutText();
+
+        if (text == cleanText)
+            discardAutoSave();
+        else if (! (autoSaveIsLive && text == autoSavedText) && writeLayout (autoSaveFile, text))
+        {
+            autoSavedText = text;
+            autoSaveIsLive = true;
+        }
+        // END JOS
+    }
 }
 
 void ToolBox::setToolboxPosition (PositionOption position)
@@ -435,9 +517,20 @@ void ToolBox::setLastLocation(juce::File file)
 
     lastLocation = file;
 
-    autoSaveFile.deleteFile();
-    autoSaveFile = lastLocation.getParentDirectory()
-                               .getNonexistentChildFile (file.getFileNameWithoutExtension() + ".sav", ".xml");
+    // BEGIN JOS (2026-10-18): ONE autosave name per layout, never a numbered
+    // sibling.  Whatever was autosaved for the previous location stays where it
+    // is (saveGUI has already removed it when it was redundant).
+    releaseAutoSave ("the layout location changed");
+    const auto previous = autoSaveFile;
+    autoSaveFile = lastLocation.getSiblingFile (file.getFileNameWithoutExtension() + ".sav.xml");
+
+    if (autoSaveFile != previous && autoSaveFile.existsAsFile())
+        juce::Logger::writeToLog ("*** PGM ToolBox: " + autoSaveFile.getFullPathName()
+                                  + " holds unsaved layout edits from an earlier session;"
+                                    " the next autosave replaces it");
+
+    markLayoutClean();
+    // END JOS
 
     startTimer (Timers::AutoSave, 10000);
 }

@@ -139,6 +139,25 @@ private:
     juce::File                                  lastLocation;
     juce::File                                  autoSaveFile;
 
+    // BEGIN JOS (2026-10-18): the autosave holds UNSAVED EDITS only.  Stock
+    // foleys rewrote it every 10 s whether or not anything had changed, under a
+    // fresh getNonexistentChildFile name per ToolBox, and deleted it on exit only
+    // when it matched lastLocation - which, for a resources FOLDER, is a
+    // magic.xml that does not exist.  So every launch with the editor palette
+    // left one more magic.sav(N).xml behind (42 in Instruments/ in two weeks).
+    // Now: one fixed name, written only when the layout differs from the one
+    // last loaded or saved, and removed once it no longer holds anything unsaved.
+    juce::String layoutText();                     ///< the GUI tree as saveGUI writes it
+    bool writeLayout (const juce::File& file, const juce::String& text);
+    void markLayoutClean();                        ///< the showing layout is now the saved one
+    void discardAutoSave();                        ///< delete OUR autosave of the showing layout
+    void releaseAutoSave (const juce::String& why);///< leave it on disk: it holds edits of a tree no longer showing
+
+    juce::String cleanText;                        ///< layoutText() as last loaded, saved or installed
+    juce::String autoSavedText;                    ///< what THIS ToolBox last wrote to autoSaveFile
+    bool         autoSaveIsLive = false;           ///< autoSaveFile holds edits of the tree now showing
+    // END JOS
+
     void updateToolboxPosition();
     juce::ResizableCornerComponent resizeCorner { this, nullptr };
     juce::ComponentDragger componentDragger;
