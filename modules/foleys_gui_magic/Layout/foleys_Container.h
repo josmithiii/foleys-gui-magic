@@ -186,10 +186,14 @@ private:
     // BEGIN JOS 2026-10-06: tab-bar-item="1" - see IDs::tabBarItem.  Children of
     // THIS component (beside the viewport), not of containerBox, so nothing that
     // pairs the bar's buttons with containerBox's GuiItems can mistake one for a
-    // page.  layoutTabBarItems() returns the width they took from the bar's row.
+    // page.  layoutTabBarItems() returns what is left of the bar's row for the
+    // buttons: tab-bar-side="left" items take the row's left end (2026-11-28),
+    // the others its right end.  tabBarItemNodes runs parallel to tabBarItems
+    // (each item's node, whose tab-bar-side is read at every layout).
     bool isTabBarItemNode (const juce::ValueTree& node) const;
-    int  layoutTabBarItems (juce::Rectangle<int> barRow);
+    juce::Rectangle<int> layoutTabBarItems (juce::Rectangle<int> barRow);
     std::vector<std::unique_ptr<GuiItem>>   tabBarItems;
+    std::vector<juce::ValueTree>            tabBarItemNodes;
     // END JOS
 
     juce::Value   currentTab { juce::var {0} };

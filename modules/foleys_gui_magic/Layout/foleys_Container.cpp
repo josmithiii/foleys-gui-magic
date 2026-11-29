@@ -129,6 +129,7 @@ void Container::createSubComponents()
 {
     children.clear();
     tabBarItems.clear();   // JOS: see IDs::tabBarItem
+    tabBarItemNodes.clear();
 
 #if FOLEYS_SHOW_GUI_EDITOR_PALLETTE
     GuiItem* selectedChild = nullptr;   // JOS: see "gets its dragger back" below
@@ -150,6 +151,7 @@ void Container::createSubComponents()
                 selectedChild = childItem.get();
 #endif
             tabBarItems.push_back (std::move (childItem));
+            tabBarItemNodes.push_back (childNode);   // JOS 2026-11-28: its tab-bar-side, read live
             continue;
         }
         // END JOS
@@ -376,9 +378,10 @@ void Container::updateLayout()
         if (tabbedButtons) {
             containerBox.setBounds(clientBounds);
             updateTabbedButtons();
-            // JOS 2026-10-06: tab-bar-item="1" children take the row's right end.
+            // JOS 2026-10-06: tab-bar-item="1" children take the row's right end
+            // (or its left end, tab-bar-side="left", 2026-11-28).
             auto barRow = clientBounds.removeFromTop (tabbarHeight);
-            tabbedButtons->setBounds (barRow.withTrimmedRight (layoutTabBarItems (barRow)));
+            tabbedButtons->setBounds (layoutTabBarItems (barRow));
         }
 
         for (auto& child : children)
@@ -421,27 +424,51 @@ bool Container::isTabBarItemNode (const juce::ValueTree& node) const
     return true;
 }
 
-int Container::layoutTabBarItems (juce::Rectangle<int> barRow)
+juce::Rectangle<int> Container::layoutTabBarItems (juce::Rectangle<int> barRow)
 {
     // barRow is in the viewport's coordinates; the items are OUR children.
     auto row = barRow.translated (viewport.getX(), viewport.getY());
-    const int fullWidth = row.getWidth();
+    const auto offset = juce::Point<int> (viewport.getX(), viewport.getY());
+
+    // `width`, else `min-width`, else 80 px: what configureFlexBoxItem read.
+    auto widthOf = [] (GuiItem& item)
+    {
+        const auto& flex = item.getFlexItem();
+        return flex.width > 0.0f ? juce::roundToInt (flex.width)
+             : flex.minWidth > 0.0f ? juce::roundToInt (flex.minWidth)
+             : 80;
+    };
+    // tab-bar-side="left" (2026-11-28): see IDs::tabBarSide.  FAIL LOUD on any
+    // value but left / right, once per node, and lay it out on the right.
+    auto isLeft = [this] (size_t i)
+    {
+        if (i >= tabBarItemNodes.size())
+            return false;
+        const auto& node = tabBarItemNodes[i];
+        const auto side = node.getProperty (IDs::tabBarSide, juce::String()).toString().trim();
+        if (side.isEmpty() || side == "right")
+            return false;
+        if (side == "left")
+            return true;
+        static std::set<juce::String> reported;
+        const auto key = node.getType().toString() + "/" + node.getProperty (IDs::id, juce::String()).toString() + "/" + side;
+        if (reported.insert (key).second)
+            std::cerr << "*** foleys::Container: <" << node.getType().toString()
+                      << " tab-bar-side=\"" << side << "\">: only \"left\" or \"right\"; laid out on the right\n";
+        return false;
+    };
+
+    // Left to right, so the FIRST left item in the layout is the leftmost one.
+    for (size_t i = 0; i < tabBarItems.size(); ++i)
+        if (tabBarItems[i]->isVisible() && isLeft (i))
+            tabBarItems[i]->setBounds (row.removeFromLeft (juce::jmin (widthOf (*tabBarItems[i]), row.getWidth())));
 
     // Right to left, so the LAST item in the layout is the rightmost one.
-    for (auto it = tabBarItems.rbegin(); it != tabBarItems.rend(); ++it)
-    {
-        auto& item = *it;
-        if (! item->isVisible())
-            continue;
+    for (size_t i = tabBarItems.size(); i-- > 0;)
+        if (tabBarItems[i]->isVisible() && ! isLeft (i))
+            tabBarItems[i]->setBounds (row.removeFromRight (juce::jmin (widthOf (*tabBarItems[i]), row.getWidth())));
 
-        // `width`, else `min-width`, else 80 px: what configureFlexBoxItem read.
-        const auto& flex = item->getFlexItem();
-        const int width = flex.width > 0.0f ? juce::roundToInt (flex.width)
-                        : flex.minWidth > 0.0f ? juce::roundToInt (flex.minWidth)
-                        : 80;
-        item->setBounds (row.removeFromRight (juce::jmin (width, row.getWidth())));
-    }
-    return fullWidth - row.getWidth();
+    return row - offset;   // back in the viewport's coordinates, for the buttons
 }
 // END JOS
 

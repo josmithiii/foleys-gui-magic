@@ -127,6 +127,14 @@ namespace IDs
     // The CPU meter at the end of the instruments' category tab bar is the first one
     // (2026-10-06).  On any other View it is a layout error, reported with ***.
     static juce::Identifier tabBarItem   { "tab-bar-item" };
+    // tab-bar-side="left" beside tab-bar-item="1" (2026-11-28, lane guisearch):
+    // that item rides at the LEFT end of the row instead, in front of the first
+    // tab button (the search magnifier in front of Global).  Left items go left
+    // to right in layout order, right items right to left from the end, and the
+    // buttons get what lies between.  Only "left" and "right" (the default) are
+    // legal; anything else is reported with *** and laid out on the right.  Its
+    // own attribute, not a value of tab-bar-item, which reads as a bool.
+    static juce::Identifier tabBarSide   { "tab-bar-side" };
     // END JOS
 
     static juce::Identifier focusContainerType { "focus-container" };
