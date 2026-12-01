@@ -29,7 +29,8 @@
     the release).  So a PRIMARY press on a widget that reserves its secondary click is HELD BACK:
     Base sees nothing until the press leaves the dead zone (kHelpDeadZonePx, ParamHelp's own
     tolerance, measured the same way, on the screen) - then Base gets the held mouseDown and the
-    drag, so a real drag moves exactly as before - or the press ends: a tap is delivered whole (down
+    drag, so a real drag moves exactly as before (a slider that jumps to the touch point gets ONE
+    mouseDown at the finger instead, so that step writes the parameter once) - or the press ends: a tap is delivered whole (down
     and up together; a double-click still resets, JUCE sends it after the second up).  When the
     help OPENED on the press (ParamHelp marks the pressed component with helpPressProperty()), the
     press is the help's: nothing reaches Base, not its further drags nor its release - no gesture,
@@ -45,6 +46,7 @@
 #pragma once
 
 #include <optional>
+#include <type_traits>
 
 namespace foleys
 {
@@ -100,7 +102,8 @@ public:
             }
             if (e.getScreenPosition().getDistanceFrom (held->getScreenPosition()) <= kHelpDeadZonePx)
                 return;
-            release();
+            if (releaseInto (e))
+                return;   // Base is already at e: one write for this step
         }
         Base::mouseDrag (e);
     }
@@ -158,12 +161,52 @@ private:
             e.eventComponent->getProperties().remove (helpPressProperty());
     }
 
-    /** Hand the held mouseDown to Base, as it came. */
+    /** Hand the held mouseDown to Base, as it came (the end of a tap). */
     void release()
     {
         const auto down = *held;
         held.reset();
         Base::mouseDown (down);
+    }
+
+    /** Hand the held press to Base on the drag `e` that left the dead zone, so that this ONE step writes
+        the parameter ONCE.  A slider that JUMPS to the touch point (a linear one not in velocity mode, a
+        circular Rotary) would write at the held down's point and again at `e`; its value depends only on
+        where the finger IS, so it gets one mouseDown at `e` instead (true: Base is at `e` already).  Any
+        other control (a rotary drag knob, velocity mode, a button, a combo) gets the held mouseDown as it
+        came, which writes nothing for a slider (no travel yet), and then the drag (false). */
+    bool releaseInto (const juce::MouseEvent& e)
+    {
+        const auto down = *held;
+        held.reset();
+        if constexpr (std::is_base_of_v<juce::Slider, Base>)
+        {
+            if (jumpsToTouch())
+            {
+                Base::mouseDown (juce::MouseEvent (down.source, e.position, down.mods, down.pressure, down.orientation,
+                                                   down.rotation, down.tiltX, down.tiltY, down.eventComponent,
+                                                   down.originalComponent, e.eventTime, e.position, e.eventTime,
+                                                   down.getNumberOfClicks(), false));
+                return true;
+            }
+        }
+        Base::mouseDown (down);
+        return false;
+    }
+
+    /** Does this slider put its value at the touch point on a mouseDown (juce::Slider's absolute drag)? */
+    bool jumpsToTouch() const
+    {
+        if constexpr (std::is_base_of_v<juce::Slider, Base>)
+        {
+            const auto style = Base::getSliderStyle();
+            if (style == juce::Slider::Rotary)
+                return true;
+            if (Base::isRotary() || style == juce::Slider::IncDecButtons)
+                return false;
+            return ! Base::getVelocityBasedMode();
+        }
+        return false;
     }
 
     bool helpPress = false;
