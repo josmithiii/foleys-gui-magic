@@ -55,31 +55,24 @@ namespace foleys
 {
 
 //==============================================================================
-// JOS: reserve right-click (and ctrl-click) for the self-teaching GUI's
-// parameter-help popup (jos::ParamHelp).  Without this a right-click on a
-// ToggleButton toggles it (and on a ComboBox opens the value menu) instead of
-// showing the doc callout.  Left-click behaviour is unchanged, and the passive
-// help listener on the editor root still receives the popup mouseDown (JUCE
-// notifies registered listeners regardless of the component's own handler).
-class HelpableToggleButton : public juce::ToggleButton
-{
-public:
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (e.mods.isPopupMenu()) return;              // reserve for help; don't toggle
-        juce::ToggleButton::mouseDown (e);
-    }
-};
+// JOS: reserve right-click (and ctrl-click, and a two-finger tap) for the self-teaching GUI's
+// parameter-help popup (jos::ParamHelp): Widgets/foleys_SecondaryClickIsHelp.h says how and why.
+// Without it a right-click on a ToggleButton toggled it (and on a ComboBox opened the value menu)
+// instead of only showing the doc callout.  BEGIN JOS (fxpanel tips, 2026-12-01): the press is
+// ignored WHOLE (down, drag, up, double-click) - ignoring only the mouseDown let a right-press that
+// moved arm a button through Button::mouseDrag and click it on the mouse-up; and a TextButton bound
+// to a parameter (a toggle or a radio button) is reserved too.  A TextButton that runs an ACTION
+// keeps its old behaviour (jos::ParamHelp withholds its popup and cancels its click in Edit).
+using HelpableToggleButton = SecondaryClickIsHelp<juce::ToggleButton>;
+using HelpableComboBox = SecondaryClickIsHelp<juce::ComboBox>;
 
-class HelpableComboBox : public juce::ComboBox
+class HelpableTextButton : public SecondaryClickIsHelp<juce::TextButton>
 {
 public:
-    void mouseDown (const juce::MouseEvent& e) override
-    {
-        if (e.mods.isPopupMenu()) return;              // reserve for help; don't open menu
-        juce::ComboBox::mouseDown (e);
-    }
+    /** Reserved only when it toggles a parameter (or a radio group's choice). */
+    bool reservesSecondaryClick() const override { return getClickingTogglesState(); }
 };
+// END JOS
 
 class SliderItem : public GuiItem,
                   private juce::Timer   // JOS: the flying knob's 30 Hz poll (see updateLiveDisplay)
@@ -754,7 +747,7 @@ public:
     }
 
 private:
-    juce::TextButton button;
+    HelpableTextButton button;   // JOS: a right-click on a parameter's button is help only
 #if JOS_ALLOW_RADIO_BUTTONS == 1 // JOS temp workaround
     RadioButtonHandler handler {button, magicBuilder.getRadioButtonManager()};
 #endif

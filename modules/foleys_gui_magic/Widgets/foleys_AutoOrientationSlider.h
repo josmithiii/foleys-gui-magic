@@ -41,7 +41,9 @@ namespace foleys
 /**
  This is a Slider, that holds an attachment to the AudioProcessorValueTreeState
  */
-class AutoOrientationSlider  : public juce::Slider
+// BEGIN JOS: a right-click is help only (foleys_SecondaryClickIsHelp.h; fxpanel tips, 2026-12-01)
+class AutoOrientationSlider  : public SecondaryClickIsHelp<juce::Slider>
+// END JOS
 {
 public:
 

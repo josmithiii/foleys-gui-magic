@@ -143,6 +143,7 @@
 #include "Visualisers/foleys_MagicScatterPlot.h"
 #define HAVE_SCATTER_PLOT
 
+#include "Widgets/foleys_SecondaryClickIsHelp.h"   // JOS: a right-click is help only (fxpanel tips, 2026-12-01)
 #include "Widgets/foleys_AutoOrientationSlider.h"
 #include "Widgets/foleys_MagicLevelMeter.h"
 #include "Widgets/foleys_MagicPlotComponent.h"
