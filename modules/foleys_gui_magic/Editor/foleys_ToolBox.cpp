@@ -138,7 +138,18 @@ ToolBox::ToolBox (juce::Component* parentToUse, MagicGUIBuilder& builderToContro
 
     setVisible (true);
 
-    stateWasReloaded();
+    // BEGIN JOS (2026-12-01, lane perform2build): the panels only, NOT stateWasReloaded().
+    // MagicGUIBuilder::attachToolboxToWindow builds this ToolBox in a callAsync posted by
+    // MagicPluginEditor's constructor, AFTER setConfigTree -> createGUI has built the root.
+    // stateWasReloaded()'s builder.updateComponents() on that same root node was a whole
+    // second build of whatever layout was up (about 230 ms for JOSGuitar's Edit), once per
+    // editor, landing 1 - 2 s after launch: it deleted every component under a click still
+    // in flight (the FX probe's opener, proved) and re-made every GeoKeysState.  Same idea
+    // as guiTreeWasReplaced() below.
+    treeEditor.updateTree();
+    propertiesEditor.setStyle (builder.getStylesheet().getCurrentStyle());
+    palette.update();
+    // END JOS
 
     parent->addKeyListener (this);
 }
